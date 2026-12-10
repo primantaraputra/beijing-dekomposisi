@@ -19,8 +19,30 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 import pandas as pd
 
 # Konstanta konfigurasi default (dapat ditimpa lewat parameter fungsi)
-DEFAULT_TARGET_COLUMNS: tuple[str, ...] = ("pm2.5", "TEMP", "PRES", "DEWP", "Iws")
-NUMERIC_COLUMNS_BEIJING: tuple[str, ...] = (
+DEFAULT_TARGET_COLUMNS: tuple[str, ...] = (
+    "pm25",
+    "pm10",
+    "so2",
+    "co",
+    "o3",
+    "no2",
+    "max",
+    "pm2.5",
+    "TEMP",
+    "PRES",
+    "DEWP",
+    "Iws",
+)
+NUMERIC_COLUMNS_JAKARTA: tuple[str, ...] = (
+    "pm25",
+    "pm10",
+    "so2",
+    "co",
+    "o3",
+    "no2",
+    "max",
+)
+NUMERIC_COLUMNS_KNOWN: tuple[str, ...] = (
     "No",
     "year",
     "month",
@@ -33,9 +55,16 @@ NUMERIC_COLUMNS_BEIJING: tuple[str, ...] = (
     "Iws",
     "Is",
     "Ir",
-)
+) + NUMERIC_COLUMNS_JAKARTA
 REQUIRED_TIME_COLUMNS: tuple[str, ...] = ("year", "month", "day")
 DEFAULT_PLAUSIBLE_RANGES: dict[str, tuple[float, float]] = {
+    "pm25": (0.0, 1000.0),
+    "pm10": (0.0, 1000.0),
+    "so2": (0.0, 1000.0),
+    "co": (0.0, 1000.0),
+    "o3": (0.0, 1000.0),
+    "no2": (0.0, 1000.0),
+    "max": (0.0, 1000.0),
     "TEMP": (-45.0, 45.0),
     "PRES": (950.0, 1100.0),
     "DEWP": (-50.0, 45.0),
@@ -47,6 +76,8 @@ DEFAULT_PLAUSIBLE_RANGES: dict[str, tuple[float, float]] = {
 DEFAULT_VALID_RATIO_THRESHOLD: float = 0.70
 DEFAULT_TRACKING_SIGNAL_LIMIT: float = 4.0
 DEFAULT_HOLDOUT_PERIODS: int = 12
+DEFAULT_FILTER_START_YEAR: int = 2021
+DEFAULT_FILTER_END_YEAR: int = 2024
 
 NAMA_BULAN_ID: dict[int, str] = {
     1: "Jan",
@@ -101,6 +132,45 @@ def format_angka_id(nilai: float | int | None, desimal: int = 2) -> str:
     terformat = f"{float(nilai):,.{desimal}f}"
     # Tukar pemisah ribuan dan desimal ala konvensi Indonesia
     return terformat.replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def klasifikasi_ispu(nilai: float | int | None) -> str:
+    """Mengklasifikasikan nilai ISPU sesuai Permen LHK No. 14 Tahun 2020."""
+    if nilai is None or (isinstance(nilai, float) and not np.isfinite(nilai)):
+        return "-"
+    v = float(nilai)
+    if v <= 50.0:
+        return "Baik"
+    if v <= 100.0:
+        return "Sedang"
+    if v <= 200.0:
+        return "Tidak Sehat"
+    if v <= 300.0:
+        return "Sangat Tidak Sehat"
+    return "Berbahaya"
+
+
+def filter_by_year_range(
+    df_clean: pd.DataFrame,
+    start_year: int | None = None,
+    end_year: int | None = None,
+) -> pd.DataFrame:
+    """Memfilter DataFrame hasil pembersihan berdasarkan rentang tahun inklusif."""
+    if "tanggal" not in df_clean.columns:
+        raise ValueError("Kolom 'tanggal' belum tersedia. Jalankan load_and_clean_data dahulu.")
+    df_sub = df_clean[df_clean["tanggal"].notna()].copy()
+    years = df_sub["tanggal"].dt.year
+    mask = pd.Series(True, index=df_sub.index)
+    if start_year is not None:
+        mask &= years >= int(start_year)
+    if end_year is not None:
+        mask &= years <= int(end_year)
+    filtered = df_sub.loc[mask].sort_values("tanggal", kind="mergesort").reset_index(drop=True)
+    if filtered.empty:
+        raise ValueError(
+            f"Tidak ada data pada rentang tahun {start_year}–{end_year}. Pilih rentang tahun lain."
+        )
+    return filtered
 
 
 def _read_first_line(source: Union[str, Path, bytes, BinaryIO]) -> str:
@@ -321,7 +391,7 @@ def _resolve_time_columns(df_clean: pd.DataFrame) -> tuple[pd.Series, set[str]]:
 def load_and_clean_data(
     source: Union[str, Path, bytes, BinaryIO],
     plausible_ranges: dict[str, tuple[float, float]] | None = None,
-    na_values: tuple[str, ...] = ("NA", "na", "NaN", ""),
+    na_values: tuple[str, ...] = ("NA", "na", "NaN", "", "-", "---", "TIDAK ADA DATA"),
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Membaca dataset CSV dengan dtype=str lalu membersihkan dan mengonversi ke numerik.
 
@@ -405,9 +475,11 @@ def load_and_clean_data(
         "tahun", "bulan", "hari", "jam",
         "tanggal", "tgl", "date", "datetime", "timestamp", "waktu", "periode",
         "cbwd", "is", "ir",
+        "stasiun", "station", "critical", "categori", "kategori",
     }
     categorical_lower = {
-        "cbwd", "tanggal", "tgl", "date", "datetime", "timestamp", "waktu", "periode"
+        "cbwd", "tanggal", "tgl", "date", "datetime", "timestamp", "waktu", "periode",
+        "stasiun", "station", "critical", "categori", "kategori",
     } | {c.lower() for c in time_cols_used if c.lower() not in {"year", "month", "day", "hour", "tahun", "bulan", "hari", "jam"}}
 
     numeric_candidates: list[str] = []
@@ -423,7 +495,7 @@ def load_and_clean_data(
             no_series=no_series,
             plausible_ranges=ranges,
         )
-        is_known_num = col in NUMERIC_COLUMNS_BEIJING
+        is_known_num = col in NUMERIC_COLUMNS_KNOWN
         valid_ratio = converted.notna().sum() / max(df_clean[col].notna().sum(), 1)
         if is_known_num or valid_ratio >= 0.5:
             df_clean[col] = converted
@@ -472,6 +544,22 @@ def load_and_clean_data(
         )
     )
 
+    valid_years = sorted(
+        int(y) for y in df_clean["tanggal"].dt.year.dropna().unique().tolist()
+    )
+    stations_available = (
+        sorted(df_clean["stasiun"].dropna().astype(str).unique().tolist())
+        if "stasiun" in df_clean.columns
+        else []
+    )
+    pm25_col_found = (
+        "pm25"
+        if "pm25" in df_clean.columns
+        else "pm2.5"
+        if "pm2.5" in df_clean.columns
+        else None
+    )
+
     cleaning_report: dict[str, Any] = {
         "total_rows": int(len(df_clean)),
         "total_cols": int(len(original_cols)),
@@ -479,12 +567,15 @@ def load_and_clean_data(
         "separator_detected": sep,
         "date_min": df_clean["tanggal"].min(),
         "date_max": df_clean["tanggal"].max(),
+        "years_available": valid_years,
+        "stations_available": stations_available,
         "missing_summary": missing_summary,
         "multidot_fixes": multidot_df,
         "multidot_count": int(len(multidot_df)),
         "invalid_dates_count": invalid_dates_count,
-        "pm25_na_count": int(df_clean["pm2.5"].isna().sum())
-        if "pm2.5" in df_clean.columns
+        "pm25_col": pm25_col_found,
+        "pm25_na_count": int(df_clean[pm25_col_found].isna().sum())
+        if pm25_col_found is not None
         else 0,
         "available_targets": available_targets,
     }
@@ -589,12 +680,15 @@ def aggregate_time_series(
     warnings_list: list[str] = []
     if not low_cov.empty:
         if freq == "Bulanan":
+            med_obs = float(grouped["total_observasi"].median()) if not grouped.empty else 0.0
+            satuan_obs = "hari" if med_obs <= 31 else "jam" if med_obs >= 200 else "observasi"
             daftar_bulan = ", ".join(
-                f"{r['Periode']} ({int(r['observasi_valid'])}/{int(r['total_observasi'])} jam = {format_angka_id(r['persen_valid'], 1)}%)"
-                for _, r in low_cov.iterrows()
+                f"{r['Periode']} ({int(r['observasi_valid'])}/{int(r['total_observasi'])} {satuan_obs} = {format_angka_id(r['persen_valid'], 1)}%)"
+                for _, r in low_cov.head(8).iterrows()
             )
+            extra = f" (+{len(low_cov) - 8} bulan lainnya)" if len(low_cov) > 8 else ""
             warnings_list.append(
-                f"Terdapat {len(low_cov)} bulan dengan observasi valid {target_col} di bawah {int(threshold_pct)}%: {daftar_bulan}."
+                f"Terdapat {len(low_cov)} bulan dengan observasi valid {target_col} di bawah {int(threshold_pct)}%: {daftar_bulan}{extra}."
             )
         else:
             warnings_list.append(
@@ -627,7 +721,7 @@ def _safe_divide(numerator: np.ndarray, denominator: np.ndarray) -> np.ndarray:
 def decompose_multiplicative(
     agg_df: pd.DataFrame,
     season_length: int,
-    target_col: str = "pm2.5",
+    target_col: str = "pm25",
     tracking_signal_limit: float = DEFAULT_TRACKING_SIGNAL_LIMIT,
 ) -> dict[str, Any]:
     """Melakukan dekomposisi deret waktu multiplikatif (Y = T x S x C x I) dari nol.
@@ -680,7 +774,7 @@ def decompose_multiplicative(
         # Untuk m genap, MA_t = rata-rata Y_(t-m/2)..Y_(t+m/2-1) pada t = m/2+1 .. n-m/2+1
         for idx in range(half, n - half + 1):
             window = y[idx - half : idx + half]
-            if np.any(np.isfinite(window)):
+            if int(np.sum(np.isfinite(window))) >= half:
                 ma[idx] = float(np.nanmean(window))
     else:
         # Untuk m ganjil, MA terpusat di idx: jendela [idx-half .. idx+half]
@@ -1035,7 +1129,7 @@ def evaluate_holdout(
     holdout_periods: int = DEFAULT_HOLDOUT_PERIODS,
     cyclic_mode: str = "C = 1",
     freq: str = "Bulanan",
-    target_col: str = "pm2.5",
+    target_col: str = "pm25",
 ) -> dict[str, Any]:
     """Melakukan uji holdout: melatih model hingga `holdout_periods` sebelum akhir data
     lalu mengevaluasi ramalan pada `holdout_periods` periode terakhir.
@@ -1293,8 +1387,9 @@ def export_results_to_excel(
     n = len(tbl)
     half = m // 2
 
-    r_cma_start = half + 2
-    r_cma_end = n - half + 1
+    valid_cma_idx = np.where(np.isfinite(tbl["CMA"].to_numpy(dtype=float)))[0]
+    r_cma_start = int(valid_cma_idx[0]) + 2 if len(valid_cma_idx) > 0 else half + 2
+    r_cma_end = int(valid_cma_idx[-1]) + 2 if len(valid_cma_idx) > 0 else n - half + 1
     r_sum_dec = n + 2
     r_eval_sum = n + 2
     r_si_total = m + 2

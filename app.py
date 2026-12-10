@@ -25,30 +25,35 @@ import decomposition as _decomposition_mod
 importlib.reload(_decomposition_mod)
 
 from decomposition import (
+    DEFAULT_FILTER_END_YEAR,
+    DEFAULT_FILTER_START_YEAR,
     DEFAULT_HOLDOUT_PERIODS,
     DEFAULT_TRACKING_SIGNAL_LIMIT,
     DEFAULT_VALID_RATIO_THRESHOLD,
     NAMA_BULAN_ID,
     NAMA_HARI_ID,
+    NUMERIC_COLUMNS_JAKARTA,
     SEASON_LENGTH_BY_FREQ,
     aggregate_time_series,
     decompose_multiplicative,
     evaluate_holdout,
     export_results_to_excel,
+    filter_by_year_range,
     forecast_decomposition,
     format_angka_id,
     generate_decomposition_summary,
     generate_forecast_summary,
     inspect_irregular_anomalies,
+    klasifikasi_ispu,
     load_and_clean_data,
 )
 
 DECOMP_FILE_MTIME = str(Path(_decomposition_mod.__file__).stat().st_mtime)
-CACHE_SCHEMA_VERSION = f"v6-{DECOMP_FILE_MTIME}"
+CACHE_SCHEMA_VERSION = f"v7-jakarta-{DECOMP_FILE_MTIME}"
 
 # Konfigurasi halaman wajib di bagian paling atas sebelum komponen Streamlit lain
 st.set_page_config(
-    page_title="Peramalan Dekomposisi Multiplikatif | Bisnis Cerdas",
+    page_title="Peramalan ISPU DKI Jakarta | Dekomposisi Multiplikatif",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -64,6 +69,13 @@ WARNA_PITA = "rgba(217, 119, 6, 0.16)"
 WARNA_ZONA_AMAN = "rgba(15, 118, 110, 0.08)"
 
 SATUAN_VARIABEL: dict[str, str] = {
+    "pm25": "ISPU",
+    "pm10": "ISPU",
+    "so2": "ISPU",
+    "co": "ISPU",
+    "o3": "ISPU",
+    "no2": "ISPU",
+    "max": "ISPU",
     "pm2.5": "µg/m³",
     "TEMP": "°C",
     "PRES": "hPa",
@@ -74,6 +86,13 @@ SATUAN_VARIABEL: dict[str, str] = {
 }
 
 DESKRIPSI_VARIABEL: dict[str, str] = {
+    "pm25": "Partikulat Halus PM2.5 (ISPU)",
+    "pm10": "Partikulat PM10 (ISPU)",
+    "so2": "Sulfur Dioksida SO2 (ISPU)",
+    "co": "Karbon Monoksida CO (ISPU)",
+    "o3": "Ozon O3 (ISPU)",
+    "no2": "Nitrogen Dioksida NO2 (ISPU)",
+    "max": "Indeks ISPU Maksimum Harian",
     "pm2.5": "Konsentrasi PM2.5",
     "TEMP": "Suhu udara",
     "PRES": "Tekanan udara",
@@ -91,7 +110,7 @@ DAFTAR_HALAMAN: tuple[str, ...] = (
     "Unduh",
 )
 
-DEFAULT_DATA_PATH = Path(__file__).resolve().parent / "data" / "beijing.csv"
+DEFAULT_DATA_PATH = Path(__file__).resolve().parent / "data" / "ispu_dki_all.csv"
 
 
 def render_html(html: str) -> None:
@@ -452,14 +471,21 @@ def tampilkan_bilah_konteks(
     horizon: int,
     cyclic_mode: str,
     n_periode: int,
+    rentang_tahun_label: str = "",
 ) -> None:
     """Menampilkan bilah informasi ringkas agar pengguna selalu mengetahui konfigurasi aktif."""
     satuan = label_satuan(target_col)
     target_txt = f"{target_col} ({satuan})" if satuan else target_col
+    tahun_html = (
+        f'<span class="context-item"><strong>Rentang Tahun:</strong> {rentang_tahun_label}</span>'
+        if rentang_tahun_label
+        else ""
+    )
     render_html(
         f"""
         <div class="context-bar">
             <span class="context-item"><strong>Sumber:</strong> {sumber_label}</span>
+            {tahun_html}
             <span class="context-item"><strong>Target:</strong> {target_txt}</span>
             <span class="context-item"><strong>Frekuensi:</strong> {freq} (m = {season_length})</span>
             <span class="context-item"><strong>Periode:</strong> {n_periode}</span>
@@ -471,34 +497,36 @@ def tampilkan_bilah_konteks(
 
 
 def halaman_beranda(
-    df_clean: pd.DataFrame,
+    df_active: pd.DataFrame,
     report: dict[str, Any],
     agg_df: pd.DataFrame,
     target_col: str,
     freq: str,
     season_length: int,
-    is_default_beijing: bool,
+    is_default_jakarta: bool,
+    year_range: tuple[int, int] | None,
 ) -> None:
     """Merender halaman Beranda."""
     render_html(
         """
         <div class="header-card">
-            <div class="header-pill">Bisnis Cerdas • Pertemuan 9: Dekomposisi Time Series</div>
-            <h1 class="header-title">Peramalan Deret Waktu — Metode Dekomposisi Multiplikatif</h1>
+            <div class="header-pill">Bisnis Cerdas • Pertemuan 9: Dekomposisi Time Series • DKI Jakarta</div>
+            <h1 class="header-title">Peramalan Kualitas Udara (ISPU) DKI Jakarta — Metode Dekomposisi Multiplikatif</h1>
             <p class="header-desc">
                 Dasbor analitik langkah demi langkah untuk mengurai pola Tren (T), Musiman (S),
-                Siklis (C), dan Irregular (I) pada data deret waktu tanpa ARIMA ataupun kotak hitam.
+                Siklis (C), dan Irregular (I) pada data Indeks Standar Pencemar Udara (ISPU) DKI Jakarta
+                tanpa ARIMA ataupun kotak hitam.
             </p>
         </div>
         """
     )
 
-    rentang_ringkas = (
-        f"{report['date_min'].strftime('%b %Y')} – {report['date_max'].strftime('%b %Y')}"
-    )
+    dt_min_act = df_active["tanggal"].min()
+    dt_max_act = df_active["tanggal"].max()
+    rentang_ringkas = f"{dt_min_act.strftime('%b %Y')} – {dt_max_act.strftime('%b %Y')}"
     k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Jumlah Baris Data", f"{report['total_rows']:,}".replace(",", "."))
-    k2.metric("Rentang Waktu", rentang_ringkas)
+    k1.metric("Baris Data Aktif", f"{len(df_active):,}".replace(",", "."))
+    k2.metric("Rentang Waktu Aktif", rentang_ringkas)
     k3.metric("Periode Agregasi", f"{len(agg_df)} ({freq})")
     k4.metric(
         "Target Aktif",
@@ -516,31 +544,34 @@ def halaman_beranda(
         )
         st.write(
             "Aplikasi ini menerapkan **Metode Dekomposisi Multiplikatif** secara transparan "
-            "(tanpa ARIMA) dengan pengaturan variabel target dinamis, frekuensi (**Bulanan** $m=12$ atau "
-            "**Harian** $m=7$), horizon peramalan (1–12 periode), pilihan faktor siklis ($C=1$ atau $C$ terakhir), "
+            "(tanpa ARIMA) pada dataset **Indeks Standar Pencemar Udara (ISPU) DKI Jakarta** dari 5 Stasiun "
+            "Pemantau Kualitas Udara (SPKU: Bundaran HI, Kelapa Gading, Jagakarsa, Lubang Buaya, dan Kebon Jeruk), "
+            "lengkap dengan pengaturan rentang tahun, variabel polutan, frekuensi (**Bulanan** $m=12$ atau "
+            "**Harian** $m=7$), horizon peramalan (1–12 periode), opsi siklis ($C=1$ atau $C$ terakhir), "
             "serta unggah CSV sendiri."
         )
 
         st.subheader("Ringkasan Dataset Aktif")
-        if "pm2.5" in df_clean.columns:
-            info_na = (
-                f"Kolom `pm2.5` memiliki **{report['pm25_na_count']:,}** nilai kosong "
-                "yang dipertahankan dan diabaikan otomatis (`skipna`) saat agregasi."
-                .replace(",", ".")
-            )
-        else:
-            total_na = int(report["missing_summary"]["Kosong Setelah Pembersihan"].sum())
-            info_na = (
-                f"Total nilai kosong di seluruh kolom adalah **{total_na:,}** sel "
-                "dan diabaikan otomatis (`skipna`) saat agregasi."
-                .replace(",", ".")
-            )
+        na_target_active = int(df_active[target_col].isna().sum()) if target_col in df_active.columns else 0
+        rentang_txt = (
+            f" (dipilih rentang **{year_range[0]}–{year_range[1]}** dari total {report['total_rows']:,} baris data 2010–2025)"
+            .replace(",", ".")
+            if is_default_jakarta and year_range is not None
+            else ""
+        )
         st.write(
-            f"Sumber aktif memuat **{report['total_rows']:,}** baris observasi "
-            f"({report['date_min'].strftime('%d/%m/%Y')} s.d. {report['date_max'].strftime('%d/%m/%Y')}) "
-            f"dan **{report['total_cols']}** kolom asli. {info_na}"
+            f"Sumber aktif memuat **{len(df_active):,}** baris observasi harian "
+            f"({dt_min_act.strftime('%d/%m/%Y')} s.d. {dt_max_act.strftime('%d/%m/%Y')}){rentang_txt} "
+            f"dan **{report['total_cols']}** kolom asli. Kolom target `{target_col}` memiliki "
+            f"**{na_target_active:,}** nilai kosong pada rentang aktif yang dipertahankan dan diabaikan "
+            "otomatis (`skipna=True`) saat agregasi."
             .replace(",", ".")
         )
+        if is_default_jakarta:
+            st.caption(
+                "Catatan dataset: Pengukuran PM2.5 pada ISPU DKI Jakarta mulai tercatat resmi sejak "
+                "Januari 2021 (Permen LHK No. 14/2020), sehingga rentang default diset ke 2021–2024 (48 bulan penuh)."
+            )
 
     with col_kanan:
         st.subheader("Model Dekomposisi Multiplikatif")
@@ -557,8 +588,8 @@ def halaman_beranda(
             ).strip()
         )
         st.caption(
-            "Catatan teori: selain model multiplikatif, dikenal pula model aditif "
-            "(Y = T + S + C + I dengan harapan I = 0). Aplikasi ini berfokus penuh pada model multiplikatif."
+            "Skala Kategori ISPU Indonesia (Permen LHK No. 14/2020): "
+            "0–50 Baik | 51–100 Sedang | 101–200 Tidak Sehat | 201–300 Sangat Tidak Sehat | >300 Berbahaya."
         )
 
     st.subheader("Alur 6 Tahap Perhitungan Dekomposisi")
@@ -576,20 +607,21 @@ def halaman_beranda(
     )
     render_html(f'<div class="flow-grid">\n{cards_html}\n</div>')
 
-    if is_default_beijing:
-        st.subheader("Struktur Kolom Dataset Beijing")
+    if is_default_jakarta:
+        st.subheader("Struktur Kolom Dataset ISPU DKI Jakarta (ispu_dki_all.csv)")
         daftar_kolom = pd.DataFrame(
             [
-                ("No", "Nomor urut observasi per jam", "Numerik (1–43.824)"),
-                ("year, month, day, hour", "Penanda waktu pencatatan", "Numerik (2010–2014, jam 0–23)"),
-                ("pm2.5", "Konsentrasi partikulat halus PM2.5", "µg/m³ (target default)"),
-                ("DEWP", "Titik embun (Dew Point)", "°C"),
-                ("TEMP", "Suhu udara", "°C"),
-                ("PRES", "Tekanan udara permukaan", "hPa"),
-                ("cbwd", "Arah angin gabungan (NW, NE, SE, cv)", "Kategorikal"),
-                ("Iws", "Kecepatan angin kumulatif", "m/s"),
-                ("Is", "Jam salju kumulatif", "Jam"),
-                ("Ir", "Jam hujan kumulatif", "Jam"),
+                ("tanggal", "Tanggal pencatatan harian ISPU DKI Jakarta", "Tanggal (2010-01-01 s.d. 2025-02-28)"),
+                ("stasiun", "SPKU dengan indeks harian tertinggi (DKI1–DKI5)", "Kategorikal (5 Stasiun DKI Jakarta)"),
+                ("pm25", "Indeks Partikulat Halus PM2.5 (tercatat resmi mulai 2021)", "ISPU (target default)"),
+                ("pm10", "Indeks Partikulat PM10", "ISPU"),
+                ("so2", "Indeks Sulfur Dioksida (SO2)", "ISPU"),
+                ("co", "Indeks Karbon Monoksida (CO)", "ISPU"),
+                ("o3", "Indeks Ozon Permukaan (O3)", "ISPU"),
+                ("no2", "Indeks Nitrogen Dioksida (NO2)", "ISPU"),
+                ("max", "Nilai ISPU maksimum harian dari seluruh parameter", "ISPU"),
+                ("critical", "Parameter polutan kritis dominan pada hari tersebut", "Kategorikal (PM25, PM10, O3, dll.)"),
+                ("categori", "Kategori kualitas udara harian sesuai ambang ISPU", "Kategorikal (BAIK s.d. BERBAHAYA)"),
             ],
             columns=["Kolom", "Keterangan", "Satuan / Tipe"],
         )
@@ -597,7 +629,7 @@ def halaman_beranda(
         st.subheader("Struktur Kolom Dataset Unggahan")
         target_set = set(report.get("available_targets", []))
         kolom_sumber = report.get("original_columns") or [
-            c for c in df_clean.columns if c != "tanggal"
+            c for c in df_active.columns if c != "tanggal"
         ]
         daftar_kolom = pd.DataFrame(
             [
@@ -608,10 +640,10 @@ def halaman_beranda(
                     else "Kolom Waktu / Identitas"
                     if col.lower() in {"no", "id", "year", "month", "day", "hour", "tahun", "bulan", "hari", "jam", "tanggal", "date", "datetime", "periode"}
                     else "Kategorikal / Lainnya",
-                    str(df_clean[col].dtype),
+                    str(df_active[col].dtype),
                 )
                 for col in kolom_sumber
-                if col in df_clean.columns
+                if col in df_active.columns
             ],
             columns=["Kolom", "Peran Terdeteksi", "Tipe Data"],
         )
@@ -624,7 +656,7 @@ def halaman_beranda(
 
 
 def halaman_data(
-    df_clean: pd.DataFrame,
+    df_active: pd.DataFrame,
     report: dict[str, Any],
     agg_df: pd.DataFrame,
     low_cov_df: pd.DataFrame,
@@ -636,8 +668,8 @@ def halaman_data(
     st.header("Data dan Laporan Pembersihan")
 
     m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Jumlah Baris", f"{report['total_rows']:,}".replace(",", "."))
-    m2.metric("Jumlah Kolom Asli", f"{report['total_cols']}")
+    m1.metric("Baris Rentang Aktif", f"{len(df_active):,}".replace(",", "."))
+    m2.metric("Total Baris File CSV", f"{report['total_rows']:,}".replace(",", "."))
     m3.metric("Pemisah CSV", f"'{report['separator_detected']}'")
     m4.metric("Perbaikan Multi-Titik", f"{report['multidot_count']} nilai")
 
@@ -646,31 +678,26 @@ def halaman_data(
     c1, c2 = st.columns(2, gap="large")
     with c1:
         st.markdown("**a) Penanganan Nilai Kosong (`NA`)**")
-        if "pm2.5" in df_clean.columns:
-            st.write(
-                f"Kolom `pm2.5` memiliki **{report['pm25_na_count']:,}** nilai kosong. "
-                "Nilai kosong **tidak diimputasi** dan barisnya **tidak dihapus** agar struktur waktu tetap utuh. "
-                "Saat agregasi bulanan/harian, rata-rata dihitung menggunakan `skipna=True`."
-                .replace(",", ".")
-            )
-        else:
-            st.write(
-                "Seluruh nilai kosong (`NA`) dipertahankan tanpa imputasi atau penghapusan baris, "
-                "lalu diabaikan otomatis (`skipna=True`) saat menghitung rata-rata periode."
-            )
-
-        st.markdown("**c) Pembentukan Kolom Tanggal**")
+        na_active = int(df_active[target_col].isna().sum()) if target_col in df_active.columns else 0
         st.write(
-            "Kolom `tanggal` dibentuk otomatis dari kolom waktu (`year, month, day, hour` atau kolom tanggal pada CSV). "
-            f"Tanggal tidak valid yang terdeteksi: **{report['invalid_dates_count']}** baris."
+            f"Pada rentang aktif ({len(df_active):,} baris), kolom target `{target_col}` memiliki "
+            f"**{na_active:,}** nilai kosong (`{format_angka_id(na_active / max(len(df_active), 1) * 100.0, 2)}%`). "
+            "Nilai kosong **tidak diimputasi** dan barisnya **tidak dihapus** agar struktur waktu tetap utuh. "
+            "Saat agregasi bulanan/harian, rata-rata dihitung menggunakan `skipna=True`."
+            .replace(",", ".")
+        )
+
+        st.markdown("**c) Pembentukan Kolom Tanggal & Filter Tahun**")
+        st.write(
+            "Kolom `tanggal` dibentuk otomatis dari kolom waktu (`tanggal` / `date` atau `year, month, day`). "
+            f"Tanggal tidak valid yang terdeteksi pada file CSV: **{report['invalid_dates_count']}** baris."
         )
 
     with c2:
         st.markdown("**b) Pembersihan Format Angka Multi-Titik (Ekspor Excel)**")
         if report["multidot_count"] > 0:
             st.success(
-                f"Terdeteksi dan diperbaiki **{report['multidot_count']}** nilai dengan lebih dari satu tanda titik "
-                "(titik dihapus lalu diskalakan ke rentang wajar TEMP -45..45 dan PRES 950..1100)."
+                f"Terdeteksi dan diperbaiki **{report['multidot_count']}** nilai dengan lebih dari satu tanda titik."
             )
             st.dataframe(
                 report["multidot_fixes"],
@@ -682,9 +709,9 @@ def halaman_data(
             )
         else:
             st.info(
-                "Tidak ditemukan nilai dengan lebih dari satu titik pada berkas CSV ini "
+                "Tidak ditemukan nilai angka rusak multi-titik pada berkas CSV ini "
                 "(dataset memakai format desimal standar). Mekanisme perbaikan otomatis tetap aktif "
-                "untuk menangani format Excel seperti `1.466.666.667` atau `1.029.666.667`."
+                "untuk menangani unggahan CSV dari ekspor Excel Indonesia."
             )
 
     st.markdown("**d) Peringatan Kelengkapan Observasi (< 70%)**")
@@ -697,7 +724,7 @@ def halaman_data(
             ].rename(
                 columns={
                     "observasi_valid": "Observasi Valid",
-                    "total_observasi": "Total Jam/Baris",
+                    "total_observasi": "Total Baris",
                     "persen_valid": "Kelengkapan (%)",
                     "Y": f"Rata-rata {target_col}",
                 }
@@ -713,12 +740,23 @@ def halaman_data(
             )
     else:
         st.success(
-            f"Seluruh periode ({freq.lower()}) untuk variabel `{target_col}` memiliki kelengkapan observasi >= 70%."
+            f"Seluruh periode ({freq.lower()}) untuk variabel `{target_col}` pada rentang aktif memiliki kelengkapan observasi >= 70%."
         )
 
-    st.subheader("Tabel Nilai Kosong per Kolom")
+    st.subheader("Tabel Nilai Kosong per Kolom (Rentang Aktif)")
+    kolom_asli = [c for c in report["original_columns"] if c in df_active.columns]
+    na_active_tbl = pd.DataFrame(
+        {
+            "Kolom": kolom_asli,
+            "Jumlah Kosong (Rentang Aktif)": [int(df_active[c].isna().sum()) for c in kolom_asli],
+            "Persentase Kosong (%)": [
+                round(float(df_active[c].isna().sum()) / max(len(df_active), 1) * 100.0, 2)
+                for c in kolom_asli
+            ],
+        }
+    )
     st.dataframe(
-        report["missing_summary"],
+        na_active_tbl,
         width="stretch",
         hide_index=True,
         column_config={
@@ -726,37 +764,32 @@ def halaman_data(
         },
     )
 
-    st.subheader("Pratinjau Tabel Data Mentah")
-    if len(df_clean) > 1000:
+    st.subheader("Pratinjau Tabel Data Mentah (Rentang Aktif)")
+    if len(df_active) > 100:
         col_f1, col_f2 = st.columns([1.2, 1.8])
         with col_f1:
-            opsi_list = ["Awal dataset (baris awal)", "Akhir dataset (baris terakhir)"]
-            if "year" in df_clean.columns and (df_clean["year"] == 2010).any():
-                opsi_list.insert(1, "September 2010 (periode dengan nilai kosong terbanyak)")
-            if "No" in df_clean.columns and (df_clean["No"] == 7603).any():
-                opsi_list.append("Sekitar No 7603 (PRES)")
-            if "No" in df_clean.columns and (df_clean["No"] == 42428).any():
-                opsi_list.append("Sekitar No 42428 (TEMP)")
+            opsi_list = ["Awal rentang aktif", "Akhir rentang aktif"]
+            if target_col in df_active.columns and df_active[target_col].isna().any():
+                opsi_list.append(f"Baris dengan `{target_col}` kosong (NA)")
+            if "tanggal" in df_active.columns and (
+                (df_active["tanggal"] >= "2023-08-01") & (df_active["tanggal"] <= "2023-10-31")
+            ).any():
+                opsi_list.append("Periode Kemarau El Niño (Agt–Okt 2023)")
             opsi_tampilan = st.selectbox("Cuplikan baris yang ditampilkan", opsi_list)
         with col_f2:
             jumlah_baris = st.slider("Jumlah baris ditampilkan", 10, 200, 50, step=10)
 
         if opsi_tampilan.startswith("Awal"):
-            df_preview = df_clean.head(jumlah_baris)
-        elif opsi_tampilan.startswith("September"):
-            df_preview = df_clean[
-                (df_clean["year"] == 2010) & (df_clean["month"] == 9)
-            ].head(jumlah_baris)
-        elif "7603" in opsi_tampilan:
-            mask = (df_clean["No"] >= 7595) & (df_clean["No"] <= 7615)
-            df_preview = df_clean[mask]
-        elif "42428" in opsi_tampilan:
-            mask = (df_clean["No"] >= 42420) & (df_clean["No"] <= 42440)
-            df_preview = df_clean[mask]
+            df_preview = df_active.head(jumlah_baris)
+        elif "kosong (NA)" in opsi_tampilan:
+            df_preview = df_active[df_active[target_col].isna()].head(jumlah_baris)
+        elif "El Niño" in opsi_tampilan:
+            mask = (df_active["tanggal"] >= "2023-08-01") & (df_active["tanggal"] <= "2023-10-31")
+            df_preview = df_active[mask].head(jumlah_baris)
         else:
-            df_preview = df_clean.tail(jumlah_baris)
+            df_preview = df_active.tail(jumlah_baris)
     else:
-        df_preview = df_clean
+        df_preview = df_active
 
     st.dataframe(df_preview, width="stretch", hide_index=True, height=340)
 
@@ -1533,6 +1566,7 @@ def halaman_peramalan(
     forecast_df: pd.DataFrame,
     freq: str,
     cyclic_mode: str,
+    df_full: pd.DataFrame | None = None,
 ) -> None:
     """Merender halaman Peramalan ke Depan beserta pita rentang wajar dan kesimpulan."""
     st.header("Peramalan Periode Mendatang")
@@ -1542,11 +1576,17 @@ def halaman_peramalan(
     target_col = decomp["target_col"]
     satuan = label_satuan(target_col)
     satuan_suffix = f" {satuan}" if satuan else ""
+    is_ispu = target_col in NUMERIC_COLUMNS_JAKARTA
 
     for warn in decomp["warnings"]:
         st.warning(warn)
 
     first = forecast_df.iloc[0]
+    kategori_html = (
+        f"<br>Kategori ISPU: <strong>{klasifikasi_ispu(first['Ramalan'])}</strong>"
+        if is_ispu
+        else ""
+    )
 
     col_hero, col_komponen = st.columns([1.05, 1.25], gap="large")
     with col_hero:
@@ -1558,7 +1598,7 @@ def halaman_peramalan(
                 <div class="hero-sub">
                     Rentang wajar F × (1 ± 2·SD(I)):<br>
                     <strong>{format_angka_id(first['Batas_Bawah'], 2)}</strong>
-                    s.d. <strong>{format_angka_id(first['Batas_Atas'], 2)}</strong>{satuan_suffix}
+                    s.d. <strong>{format_angka_id(first['Batas_Atas'], 2)}</strong>{satuan_suffix}{kategori_html}
                 </div>
             </div>
             """
@@ -1644,6 +1684,8 @@ def halaman_peramalan(
             "Batas_Atas": "Batas Atas",
         }
     )
+    if is_ispu:
+        tampil_fc["Kategori ISPU"] = tampil_fc["Ramalan"].map(klasifikasi_ispu)
     st.dataframe(
         tampil_fc,
         width="stretch",
@@ -1657,6 +1699,43 @@ def halaman_peramalan(
             "Batas Atas": st.column_config.NumberColumn(format="%.2f"),
         },
     )
+
+    # Tampilkan validasi aktual jika file CSV memiliki data melampaui akhir rentang latih (mis. Jan–Feb 2025)
+    if df_full is not None and freq == "Bulanan" and target_col in df_full.columns:
+        max_hist_dt = pd.to_datetime(tbl["tanggal_periode"].max())
+        df_after = df_full[df_full["tanggal"] > (max_hist_dt + pd.offsets.MonthEnd(0))].copy()
+        if not df_after.empty:
+            df_after["tanggal_periode"] = df_after["tanggal"].dt.to_period("M").dt.to_timestamp()
+            act_after = df_after.groupby("tanggal_periode", as_index=False)[target_col].mean()
+            merged_val = forecast_df.merge(act_after, on="tanggal_periode", how="inner")
+            if not merged_val.empty:
+                merged_val["Aktual"] = merged_val[target_col]
+                merged_val["Selisih (Y-F)"] = merged_val["Aktual"] - merged_val["Ramalan"]
+                merged_val["APE (%)"] = (
+                    (merged_val["Selisih (Y-F)"].abs() / merged_val["Aktual"].abs()) * 100.0
+                )
+                merged_val["Status Rentang"] = merged_val.apply(
+                    lambda r: "Dalam Rentang Wajar"
+                    if r["Batas_Bawah"] <= r["Aktual"] <= r["Batas_Atas"]
+                    else "Di Luar Rentang",
+                    axis=1,
+                )
+                st.subheader("Validasi Terhadap Data Aktual Tersedia di Dataset")
+                st.dataframe(
+                    merged_val[
+                        ["Periode", "Aktual", "Ramalan", "Batas_Bawah", "Batas_Atas", "Selisih (Y-F)", "APE (%)", "Status Rentang"]
+                    ].rename(columns={"Batas_Bawah": "Batas Bawah", "Batas_Atas": "Batas Atas"}),
+                    width="stretch",
+                    hide_index=True,
+                    column_config={
+                        "Aktual": st.column_config.NumberColumn(format="%.2f"),
+                        "Ramalan": st.column_config.NumberColumn(format="%.2f"),
+                        "Batas Bawah": st.column_config.NumberColumn(format="%.2f"),
+                        "Batas Atas": st.column_config.NumberColumn(format="%.2f"),
+                        "Selisih (Y-F)": st.column_config.NumberColumn(format="%.2f"),
+                        "APE (%)": st.column_config.NumberColumn(format="%.2f%%"),
+                    },
+                )
 
     st.subheader("Kesimpulan Otomatis Peramalan")
     kesimpulan_fc = generate_forecast_summary(decomp, forecast_df, cyclic_mode=cyclic_mode)
@@ -1718,7 +1797,7 @@ def halaman_unduh(
         st.download_button(
             label="Unduh Laporan Excel Lengkap (.xlsx)",
             data=excel_bytes,
-            file_name=f"dekomposisi_{target_slug}_{freq_slug}.xlsx",
+            file_name=f"dekomposisi_ispu_jakarta_{target_slug}_{freq_slug}.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             type="primary",
             width="stretch",
@@ -1732,21 +1811,21 @@ def halaman_unduh(
         st.download_button(
             label="Unduh CSV Tabel Dekomposisi (Langkah 1–6)",
             data=df_dekomposisi.to_csv(index=False).encode("utf-8-sig"),
-            file_name=f"tabel_dekomposisi_{target_slug}_{freq_slug}.csv",
+            file_name=f"tabel_dekomposisi_jakarta_{target_slug}_{freq_slug}.csv",
             mime="text/csv",
             width="stretch",
         )
         st.download_button(
             label="Unduh CSV Hasil Peramalan",
             data=df_ramalan.to_csv(index=False).encode("utf-8-sig"),
-            file_name=f"hasil_peramalan_{target_slug}_{freq_slug}.csv",
+            file_name=f"hasil_peramalan_jakarta_{target_slug}_{freq_slug}.csv",
             mime="text/csv",
             width="stretch",
         )
         st.download_button(
             label="Unduh CSV Evaluasi Fitted & Tracking Signal",
             data=df_evaluasi.to_csv(index=False).encode("utf-8-sig"),
-            file_name=f"evaluasi_fitted_{target_slug}_{freq_slug}.csv",
+            file_name=f"evaluasi_fitted_jakarta_{target_slug}_{freq_slug}.csv",
             mime="text/csv",
             width="stretch",
         )
@@ -1773,13 +1852,13 @@ def main() -> None:
         uploaded_file = st.file_uploader(
             "Unggah CSV sendiri (opsional)",
             type=["csv"],
-            help="Kosongkan untuk memakai dataset bawaan data/beijing.csv. "
-            "Mendukung pemisah (;) atau (,), kolom (year, month, day) maupun kolom tanggal tunggal, "
+            help="Kosongkan untuk memakai dataset bawaan data/ispu_dki_all.csv (ISPU DKI Jakarta). "
+            "Mendukung pemisah (;) atau (,), kolom tanggal tunggal maupun (year, month, day), "
             "dan pilihan variabel target otomatis menyesuaikan kolom numerik pada CSV.",
         )
 
-    # Muat & bersihkan data (dari unggahan pengguna atau data/beijing.csv)
-    is_default_beijing = uploaded_file is None
+    # Muat & bersihkan data (dari unggahan pengguna atau data/ispu_dki_all.csv)
+    is_default_jakarta = uploaded_file is None
     try:
         if uploaded_file is not None:
             file_bytes = uploaded_file.getvalue()
@@ -1789,12 +1868,12 @@ def main() -> None:
             if not DEFAULT_DATA_PATH.exists():
                 st.error(
                     f"Berkas dataset default tidak ditemukan di `{DEFAULT_DATA_PATH}`. "
-                    "Pastikan berkas `data/beijing.csv` tersedia atau unggah berkas CSV melalui sidebar."
+                    "Pastikan berkas `data/ispu_dki_all.csv` tersedia atau unggah berkas CSV melalui sidebar."
                 )
                 return
             mtime = DEFAULT_DATA_PATH.stat().st_mtime
             df_clean, report = muat_dataset_default(str(DEFAULT_DATA_PATH), mtime)
-            sumber_label = "data/beijing.csv"
+            sumber_label = "ISPU DKI Jakarta (data/ispu_dki_all.csv)"
     except Exception as exc:
         st.error(f"Gagal memuat dataset: {exc}")
         return
@@ -1803,7 +1882,16 @@ def main() -> None:
     if not pilihan_target:
         st.error("Tidak ditemukan kolom numerik yang dapat dipilih sebagai variabel target.")
         return
-    default_idx = pilihan_target.index("pm2.5") if "pm2.5" in pilihan_target else 0
+    default_idx = (
+        pilihan_target.index("pm25")
+        if "pm25" in pilihan_target
+        else pilihan_target.index("pm2.5")
+        if "pm2.5" in pilihan_target
+        else 0
+    )
+
+    years_avail: list[int] = report.get("years_available", [])
+    year_range: tuple[int, int] | None = None
 
     with st.sidebar:
         target_col = st.selectbox(
@@ -1813,6 +1901,22 @@ def main() -> None:
             key=f"target_select_{sumber_label}_{'_'.join(pilihan_target)}",
             format_func=lambda c: f"{c} — {DESKRIPSI_VARIABEL[c]}" if c in DESKRIPSI_VARIABEL else c,
         )
+
+        if len(years_avail) >= 2:
+            y_min, y_max = years_avail[0], years_avail[-1]
+            if is_default_jakarta and y_min <= DEFAULT_FILTER_START_YEAR and y_max >= DEFAULT_FILTER_END_YEAR:
+                default_years = (DEFAULT_FILTER_START_YEAR, DEFAULT_FILTER_END_YEAR)
+            else:
+                default_years = (y_min, y_max)
+            year_range = st.slider(
+                "Rentang Tahun Analisis",
+                min_value=y_min,
+                max_value=y_max,
+                value=default_years,
+                step=1,
+                key=f"year_range_{sumber_label}",
+                help="Untuk PM2.5 ISPU Jakarta, data resmi mulai tersedia Januari 2021 (default: 2021–2024 = 48 bulan penuh).",
+            )
 
         freq = st.radio(
             "Frekuensi Agregasi",
@@ -1842,8 +1946,13 @@ def main() -> None:
     season_length = SEASON_LENGTH_BY_FREQ[freq]
 
     try:
+        df_active = (
+            filter_by_year_range(df_clean, year_range[0], year_range[1])
+            if year_range is not None
+            else df_clean
+        )
         agg_df, low_cov_df, agg_warnings = hitung_agregasi_tercache(
-            df_clean,
+            df_active,
             target_col=target_col,
             freq=freq,
             valid_threshold=DEFAULT_VALID_RATIO_THRESHOLD,
@@ -1852,6 +1961,7 @@ def main() -> None:
         st.error(f"Gagal melakukan agregasi data: {exc}")
         return
 
+    rentang_tahun_label = f"{year_range[0]}–{year_range[1]}" if year_range is not None else ""
     tampilkan_bilah_konteks(
         sumber_label=sumber_label,
         target_col=target_col,
@@ -1860,22 +1970,24 @@ def main() -> None:
         horizon=horizon,
         cyclic_mode=cyclic_mode,
         n_periode=len(agg_df),
+        rentang_tahun_label=rentang_tahun_label,
     )
 
     if halaman_aktif == "Beranda":
         halaman_beranda(
-            df_clean,
+            df_active,
             report,
             agg_df,
             target_col,
             freq,
             season_length,
-            is_default_beijing=is_default_beijing,
+            is_default_jakarta=is_default_jakarta,
+            year_range=year_range,
         )
         return
 
     if halaman_aktif == "Data":
-        halaman_data(df_clean, report, agg_df, low_cov_df, agg_warnings, target_col, freq)
+        halaman_data(df_active, report, agg_df, low_cov_df, agg_warnings, target_col, freq)
         return
 
     if halaman_aktif == "Eksplorasi":
@@ -1912,7 +2024,7 @@ def main() -> None:
     elif halaman_aktif == "Evaluasi":
         halaman_evaluasi(decomp, holdout, freq)
     elif halaman_aktif == "Peramalan":
-        halaman_peramalan(decomp, forecast_df, freq, cyclic_mode)
+        halaman_peramalan(decomp, forecast_df, freq, cyclic_mode, df_full=df_clean)
     elif halaman_aktif == "Unduh":
         halaman_unduh(decomp, forecast_df, holdout, report, freq, cyclic_mode)
 
