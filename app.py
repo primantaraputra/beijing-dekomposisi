@@ -30,6 +30,7 @@ from decomposition import (
     DEFAULT_HOLDOUT_PERIODS,
     DEFAULT_TRACKING_SIGNAL_LIMIT,
     DEFAULT_VALID_RATIO_THRESHOLD,
+    JAKARTA_REGION_DATASETS,
     NAMA_BULAN_ID,
     NAMA_HARI_ID,
     NUMERIC_COLUMNS_JAKARTA,
@@ -49,7 +50,7 @@ from decomposition import (
 )
 
 DECOMP_FILE_MTIME = str(Path(_decomposition_mod.__file__).stat().st_mtime)
-CACHE_SCHEMA_VERSION = f"v7-jakarta-{DECOMP_FILE_MTIME}"
+CACHE_SCHEMA_VERSION = f"v8-jakarta-regions-{DECOMP_FILE_MTIME}"
 
 # Konfigurasi halaman wajib di bagian paling atas sebelum komponen Streamlit lain
 st.set_page_config(
@@ -110,7 +111,8 @@ DAFTAR_HALAMAN: tuple[str, ...] = (
     "Unduh",
 )
 
-DEFAULT_DATA_PATH = Path(__file__).resolve().parent / "data" / "ispu_dki_all.csv"
+DATA_DIR = Path(__file__).resolve().parent / "data"
+DEFAULT_DATA_PATH = DATA_DIR / "ispu_dki_all.csv"
 
 
 def render_html(html: str) -> None:
@@ -449,6 +451,7 @@ def buat_excel_tercache(
     cleaning_report: dict[str, Any],
     freq: str,
     cyclic_mode: str,
+    region_label: str | None = None,
     schema_version: str = CACHE_SCHEMA_VERSION,
 ) -> bytes:
     """Menghasilkan file Excel multi-sheet secara ter-cache."""
@@ -460,6 +463,7 @@ def buat_excel_tercache(
         cleaning_report=cleaning_report,
         freq=freq,
         cyclic_mode=cyclic_mode,
+        region_label=region_label,
     )
 
 
@@ -505,17 +509,28 @@ def halaman_beranda(
     season_length: int,
     is_default_jakarta: bool,
     year_range: tuple[int, int] | None,
+    region_info: dict[str, str] | None = None,
 ) -> None:
     """Merender halaman Beranda."""
+    wilayah_pill = (
+        region_info["label"]
+        if is_default_jakarta and region_info is not None
+        else "Dataset Kustom"
+    )
+    judul_wilayah = (
+        f"ISPU {region_info['wilayah']}"
+        if is_default_jakarta and region_info is not None and region_info["kode"] != "ALL"
+        else "ISPU DKI Jakarta"
+    )
     render_html(
-        """
+        f"""
         <div class="header-card">
-            <div class="header-pill">Bisnis Cerdas • Pertemuan 9: Dekomposisi Time Series • DKI Jakarta</div>
-            <h1 class="header-title">Peramalan Kualitas Udara (ISPU) DKI Jakarta — Metode Dekomposisi Multiplikatif</h1>
+            <div class="header-pill">Bisnis Cerdas • Pertemuan 9: Dekomposisi Time Series • {html_lib.escape(wilayah_pill)}</div>
+            <h1 class="header-title">Peramalan Kualitas Udara ({html_lib.escape(judul_wilayah)}) — Metode Dekomposisi Multiplikatif</h1>
             <p class="header-desc">
                 Dasbor analitik langkah demi langkah untuk mengurai pola Tren (T), Musiman (S),
                 Siklis (C), dan Irregular (I) pada data Indeks Standar Pencemar Udara (ISPU) DKI Jakarta
-                tanpa ARIMA ataupun kotak hitam.
+                (mulai 2021, mencakup 5 wilayah kota administrasi DKI Jakarta) tanpa ARIMA ataupun kotak hitam.
             </p>
         </div>
         """
@@ -554,13 +569,18 @@ def halaman_beranda(
         st.subheader("Ringkasan Dataset Aktif")
         na_target_active = int(df_active[target_col].isna().sum()) if target_col in df_active.columns else 0
         rentang_txt = (
-            f" (dipilih rentang **{year_range[0]}–{year_range[1]}** dari total {report['total_rows']:,} baris data 2010–2025)"
+            f" (dipilih rentang **{year_range[0]}–{year_range[1]}** dari total {report['total_rows']:,} baris data 2021–2025)"
             .replace(",", ".")
             if is_default_jakarta and year_range is not None
             else ""
         )
+        wilayah_txt = (
+            f" pada cakupan **{region_info['label']}**"
+            if is_default_jakarta and region_info is not None
+            else ""
+        )
         st.write(
-            f"Sumber aktif memuat **{len(df_active):,}** baris observasi harian "
+            f"Sumber aktif{wilayah_txt} memuat **{len(df_active):,}** baris observasi harian "
             f"({dt_min_act.strftime('%d/%m/%Y')} s.d. {dt_max_act.strftime('%d/%m/%Y')}){rentang_txt} "
             f"dan **{report['total_cols']}** kolom asli. Kolom target `{target_col}` memiliki "
             f"**{na_target_active:,}** nilai kosong pada rentang aktif yang dipertahankan dan diabaikan "
@@ -569,8 +589,9 @@ def halaman_beranda(
         )
         if is_default_jakarta:
             st.caption(
-                "Catatan dataset: Pengukuran PM2.5 pada ISPU DKI Jakarta mulai tercatat resmi sejak "
-                "Januari 2021 (Permen LHK No. 14/2020), sehingga rentang default diset ke 2021–2024 (48 bulan penuh)."
+                "Catatan dataset: Cakupan dataset bawaan dimulai sejak Januari 2021 (saat PM2.5 mulai tercatat "
+                "resmi sesuai Permen LHK No. 14/2020) dengan rentang analisis default 2021–2024 (48 bulan penuh). "
+                "Gunakan filter Wilayah di sidebar untuk mempersempit analisis ke salah satu dari 5 wilayah DKI Jakarta."
             )
 
     with col_kanan:
@@ -608,12 +629,29 @@ def halaman_beranda(
     render_html(f'<div class="flow-grid">\n{cards_html}\n</div>')
 
     if is_default_jakarta:
-        st.subheader("Struktur Kolom Dataset ISPU DKI Jakarta (ispu_dki_all.csv)")
+        st.subheader("Cakupan 5 Wilayah & Stasiun Pemantau (SPKU) DKI Jakarta")
+        active_kode = region_info["kode"] if region_info is not None else "ALL"
+        tabel_wilayah = pd.DataFrame(
+            [
+                {
+                    "Status": "Aktif" if r["kode"] == active_kode else "-",
+                    "Kode": r["kode"],
+                    "Wilayah Administrasi": r["wilayah"],
+                    "Stasiun Pemantau (SPKU)": r["stasiun"],
+                    "Berkas Data (2021–2025)": r["filename"],
+                }
+                for r in JAKARTA_REGION_DATASETS
+            ]
+        )
+        st.dataframe(tabel_wilayah, width="stretch", hide_index=True)
+
+        active_fname = region_info["filename"] if region_info is not None else "ispu_dki_all.csv"
+        st.subheader(f"Struktur Kolom Dataset ISPU DKI Jakarta ({active_fname})")
         daftar_kolom = pd.DataFrame(
             [
-                ("tanggal", "Tanggal pencatatan harian ISPU DKI Jakarta", "Tanggal (2010-01-01 s.d. 2025-02-28)"),
-                ("stasiun", "SPKU dengan indeks harian tertinggi (DKI1–DKI5)", "Kategorikal (5 Stasiun DKI Jakarta)"),
-                ("pm25", "Indeks Partikulat Halus PM2.5 (tercatat resmi mulai 2021)", "ISPU (target default)"),
+                ("tanggal", "Tanggal pencatatan harian ISPU DKI Jakarta", "Tanggal (2021-01-01 s.d. 2025-02-28)"),
+                ("stasiun", "Stasiun SPKU DKI Jakarta yang dipantau (DKI1–DKI5)", "Kategorikal (5 Wilayah DKI Jakarta)"),
+                ("pm25", "Indeks Partikulat Halus PM2.5 (resmi mulai 2021)", "ISPU (target default)"),
                 ("pm10", "Indeks Partikulat PM10", "ISPU"),
                 ("so2", "Indeks Sulfur Dioksida (SO2)", "ISPU"),
                 ("co", "Indeks Karbon Monoksida (CO)", "ISPU"),
@@ -1749,6 +1787,8 @@ def halaman_unduh(
     report: dict[str, Any],
     freq: str,
     cyclic_mode: str,
+    region_label: str | None = None,
+    region_slug: str = "dki_jakarta",
 ) -> None:
     """Merender halaman Unduh untuk mengekspor hasil ke Excel dan CSV."""
     st.header("Unduh Hasil Perhitungan dan Peramalan")
@@ -1767,6 +1807,7 @@ def halaman_unduh(
         cleaning_report=report,
         freq=freq,
         cyclic_mode=cyclic_mode,
+        region_label=region_label,
         schema_version=CACHE_SCHEMA_VERSION,
     )
 
@@ -1797,7 +1838,7 @@ def halaman_unduh(
         st.download_button(
             label="Unduh Laporan Excel Lengkap (.xlsx)",
             data=excel_bytes,
-            file_name=f"dekomposisi_ispu_jakarta_{target_slug}_{freq_slug}.xlsx",
+            file_name=f"dekomposisi_ispu_{region_slug}_{target_slug}_{freq_slug}.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             type="primary",
             width="stretch",
@@ -1811,21 +1852,21 @@ def halaman_unduh(
         st.download_button(
             label="Unduh CSV Tabel Dekomposisi (Langkah 1–6)",
             data=df_dekomposisi.to_csv(index=False).encode("utf-8-sig"),
-            file_name=f"tabel_dekomposisi_jakarta_{target_slug}_{freq_slug}.csv",
+            file_name=f"tabel_dekomposisi_{region_slug}_{target_slug}_{freq_slug}.csv",
             mime="text/csv",
             width="stretch",
         )
         st.download_button(
             label="Unduh CSV Hasil Peramalan",
             data=df_ramalan.to_csv(index=False).encode("utf-8-sig"),
-            file_name=f"hasil_peramalan_jakarta_{target_slug}_{freq_slug}.csv",
+            file_name=f"hasil_peramalan_{region_slug}_{target_slug}_{freq_slug}.csv",
             mime="text/csv",
             width="stretch",
         )
         st.download_button(
             label="Unduh CSV Evaluasi Fitted & Tracking Signal",
             data=df_evaluasi.to_csv(index=False).encode("utf-8-sig"),
-            file_name=f"evaluasi_fitted_jakarta_{target_slug}_{freq_slug}.csv",
+            file_name=f"evaluasi_fitted_{region_slug}_{target_slug}_{freq_slug}.csv",
             mime="text/csv",
             width="stretch",
         )
@@ -1852,28 +1893,53 @@ def main() -> None:
         uploaded_file = st.file_uploader(
             "Unggah CSV sendiri (opsional)",
             type=["csv"],
-            help="Kosongkan untuk memakai dataset bawaan data/ispu_dki_all.csv (ISPU DKI Jakarta). "
+            help="Kosongkan untuk memakai dataset bawaan ISPU DKI Jakarta (2021–2025, 5 wilayah/stasiun SPKU). "
             "Mendukung pemisah (;) atau (,), kolom tanggal tunggal maupun (year, month, day), "
             "dan pilihan variabel target otomatis menyesuaikan kolom numerik pada CSV.",
         )
 
-    # Muat & bersihkan data (dari unggahan pengguna atau data/ispu_dki_all.csv)
+        selected_region_info: dict[str, str] | None = None
+        if uploaded_file is None:
+            region_by_label = {r["label"]: r for r in JAKARTA_REGION_DATASETS}
+            selected_region_label = st.selectbox(
+                "Wilayah / Daerah DKI Jakarta",
+                options=list(region_by_label.keys()),
+                index=0,
+                key="jakarta_region_select",
+                help=(
+                    "Persempit lingkup analisis ke salah satu dari 5 wilayah kota administrasi DKI Jakarta "
+                    "(DKI1–DKI5) atau pilih gabungan seluruh DKI Jakarta."
+                ),
+            )
+            selected_region_info = region_by_label[selected_region_label]
+            if selected_region_info["kode"] != "ALL":
+                st.caption(
+                    f"SPKU aktif: **{selected_region_info['stasiun']}** ({selected_region_info['wilayah']}). "
+                    "Catatan: data tahun 2022 tidak tercatat pada berkas stasiun terpisah dari Kaggle; "
+                    "agregasi otomatis melewati bulan kosong (`skipna=True`)."
+                )
+
+    # Muat & bersihkan data (dari unggahan pengguna atau dataset wilayah DKI Jakarta)
     is_default_jakarta = uploaded_file is None
     try:
         if uploaded_file is not None:
             file_bytes = uploaded_file.getvalue()
             df_clean, report = muat_dataset_unggulan(file_bytes)
             sumber_label = f"Unggahan: {uploaded_file.name}"
+            region_slug = "kustom"
         else:
-            if not DEFAULT_DATA_PATH.exists():
+            assert selected_region_info is not None
+            active_data_path = DATA_DIR / selected_region_info["filename"]
+            if not active_data_path.exists():
                 st.error(
-                    f"Berkas dataset default tidak ditemukan di `{DEFAULT_DATA_PATH}`. "
-                    "Pastikan berkas `data/ispu_dki_all.csv` tersedia atau unggah berkas CSV melalui sidebar."
+                    f"Berkas dataset wilayah tidak ditemukan di `{active_data_path}`. "
+                    f"Pastikan berkas `data/{selected_region_info['filename']}` tersedia atau unggah berkas CSV melalui sidebar."
                 )
                 return
-            mtime = DEFAULT_DATA_PATH.stat().st_mtime
-            df_clean, report = muat_dataset_default(str(DEFAULT_DATA_PATH), mtime)
-            sumber_label = "ISPU DKI Jakarta (data/ispu_dki_all.csv)"
+            mtime = active_data_path.stat().st_mtime
+            df_clean, report = muat_dataset_default(str(active_data_path), mtime)
+            sumber_label = selected_region_info["label"]
+            region_slug = selected_region_info["slug"]
     except Exception as exc:
         st.error(f"Gagal memuat dataset: {exc}")
         return
@@ -1904,18 +1970,24 @@ def main() -> None:
 
         if len(years_avail) >= 2:
             y_min, y_max = years_avail[0], years_avail[-1]
-            if is_default_jakarta and y_min <= DEFAULT_FILTER_START_YEAR and y_max >= DEFAULT_FILTER_END_YEAR:
-                default_years = (DEFAULT_FILTER_START_YEAR, DEFAULT_FILTER_END_YEAR)
+            if is_default_jakarta:
+                y_min = max(y_min, DEFAULT_FILTER_START_YEAR)
+                default_years = (
+                    DEFAULT_FILTER_START_YEAR,
+                    min(DEFAULT_FILTER_END_YEAR, y_max),
+                )
+                slider_key = "year_range_jakarta_2021_plus"
             else:
                 default_years = (y_min, y_max)
+                slider_key = f"year_range_{sumber_label}"
             year_range = st.slider(
                 "Rentang Tahun Analisis",
                 min_value=y_min,
                 max_value=y_max,
                 value=default_years,
                 step=1,
-                key=f"year_range_{sumber_label}",
-                help="Untuk PM2.5 ISPU Jakarta, data resmi mulai tersedia Januari 2021 (default: 2021–2024 = 48 bulan penuh).",
+                key=slider_key,
+                help="Dataset ISPU DKI Jakarta ditetapkan mulai 2021 (default: 2021–2024 = 48 bulan penuh; data 2025 tersedia hingga Februari untuk validasi).",
             )
 
         freq = st.radio(
@@ -1983,6 +2055,7 @@ def main() -> None:
             season_length,
             is_default_jakarta=is_default_jakarta,
             year_range=year_range,
+            region_info=selected_region_info,
         )
         return
 
@@ -2026,7 +2099,16 @@ def main() -> None:
     elif halaman_aktif == "Peramalan":
         halaman_peramalan(decomp, forecast_df, freq, cyclic_mode, df_full=df_clean)
     elif halaman_aktif == "Unduh":
-        halaman_unduh(decomp, forecast_df, holdout, report, freq, cyclic_mode)
+        halaman_unduh(
+            decomp,
+            forecast_df,
+            holdout,
+            report,
+            freq,
+            cyclic_mode,
+            region_label=sumber_label,
+            region_slug=region_slug,
+        )
 
 
 if __name__ == "__main__":

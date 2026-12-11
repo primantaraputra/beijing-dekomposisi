@@ -20,11 +20,16 @@ beijing-dekomposisi/
 ├── colab/
 │   └── Dekomposisi_ISPU_Jakarta_Colab.ipynb           # Output 1: Notebook siap pakai untuk Google Colab
 ├── data/
-│   └── ispu_dki_all.csv                               # Dataset ISPU harian DKI Jakarta (2010–Feb 2025, 5.538 hari)
+│   ├── ispu_dki_all.csv                               # Gabungan 5 SPKU DKI Jakarta (2021–Feb 2025, 1.520 hari)
+│   ├── ispu_dki1.csv                                  # Jakarta Pusat — DKI1 Bundaran HI (2021–Feb 2025)
+│   ├── ispu_dki2.csv                                  # Jakarta Utara — DKI2 Kelapa Gading (2021–Feb 2025)
+│   ├── ispu_dki3.csv                                  # Jakarta Selatan — DKI3 Jagakarsa (2021–Feb 2025)
+│   ├── ispu_dki4.csv                                  # Jakarta Timur — DKI4 Lubang Buaya (2021–Feb 2025)
+│   └── ispu_dki5.csv                                  # Jakarta Barat — DKI5 Kebon Jeruk (2021–Feb 2025)
 ├── manual/
 │   └── Perhitungan_Manual_Dekomposisi_ISPU_Jakarta.xlsx # Output 2: Workbook Excel manual berumus + grafik
 ├── tests/
-│   └── test_decomposition.py                          # 11 unit test & uji penerimaan pytest
+│   └── test_decomposition.py                          # 12 unit test & uji penerimaan pytest
 ├── app.py                                             # Output 3: Antarmuka web Streamlit (7 halaman)
 ├── decomposition.py                                   # Modul perhitungan murni (NumPy/Pandas, tanpa Streamlit)
 ├── requirements.txt                                   # Daftar dependensi Python
@@ -35,8 +40,8 @@ beijing-dekomposisi/
 
 ## Ringkasan Dataset & Hasil Utama (Default: PM2.5 DKI Jakarta, 2021–2024)
 
-- **Sumber Data:** 5 Stasiun Pemantau Kualitas Udara (SPKU) DKI Jakarta (`DKI1 Bundaran HI`, `DKI2 Kelapa Gading`, `DKI3 Jagakarsa`, `DKI4 Lubang Buaya`, `DKI5 Kebon Jeruk`).
-- **Rentang Analisis Default:** **Januari 2021 – Desember 2024** (48 bulan / 4 tahun penuh; 1.457 dari 1.461 hari valid `pm25`, 0 bulan kosong) karena parameter `pm25` mulai tercatat resmi pada 2021 (Permen LHK No. 14/2020).
+- **Sumber Data & Filter Wilayah:** Cakupan dipersempit mulai **2021** dan dapat difilter ke seluruh DKI Jakarta (gabungan 5 SPKU) maupun masing-masing **5 wilayah kota administrasi DKI Jakarta** (`Jakarta Pusat / DKI1 Bundaran HI`, `Jakarta Utara / DKI2 Kelapa Gading`, `Jakarta Selatan / DKI3 Jagakarsa`, `Jakarta Timur / DKI4 Lubang Buaya`, `Jakarta Barat / DKI5 Kebon Jeruk`).
+- **Rentang Analisis Default:** **Januari 2021 – Desember 2024** (48 bulan / 4 tahun penuh; 1.457 dari 1.461 hari valid `pm25`, 0 bulan kosong) — slider **Rentang Tahun Analisis** tetap tersedia mulai `2021` s.d. `2025`.
 - **Garis Tren Linear ($n_c = 36$ CMA, `X = 0` di Jul 2021):** $CMAT = 94{,}2827 - 0{,}1254X$
 - **Pola Musiman (`SI`):** Tertinggi pada **Juli (`1,2619` / +26,2%, musim kemarau)** dan terendah pada **Februari (`0,7685` / -23,2%, puncak musim hujan)**.
 - **Akurasi In-Sample ($n = 36$):** `MAPE = 7,08%` (Sangat Akurat), `MSE = 62,27`, `RMSE = 7,89`, `MAD = 6,34`, `Tracking Signal Akhir = 2,26` (dalam batas kendali $-4$ s.d. $+4$).

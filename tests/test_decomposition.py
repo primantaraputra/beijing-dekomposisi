@@ -14,6 +14,7 @@ import pytest
 from decomposition import (
     DEFAULT_FILTER_END_YEAR,
     DEFAULT_FILTER_START_YEAR,
+    JAKARTA_REGION_DATASETS,
     aggregate_time_series,
     decompose_multiplicative,
     evaluate_holdout,
@@ -57,7 +58,8 @@ def test_dataset_cleaning_and_jakarta_structure(default_cleaned_data, default_ja
     df_clean, report = default_cleaned_data
     df_sub, agg_df, low_cov_df, warnings_list, _ = default_jakarta_2021_2024
 
-    assert len(df_clean) == 5538
+    assert len(df_clean) == 1520
+    assert report["years_available"] == [2021, 2022, 2023, 2024, 2025]
     assert report["separator_detected"] == ","
     assert report["pm25_col"] == "pm25"
     assert "pm25" in report["available_targets"]
@@ -297,6 +299,30 @@ def test_invalid_file_errors_have_clear_messages(tmp_path):
     bad_cols = b"id;nilai\n1;100\n2;200\n"
     with pytest.raises(ValueError, match="Kolom waktu wajib"):
         load_and_clean_data(bad_cols)
+
+
+def test_all_five_jakarta_regions_decompose_cleanly():
+    """Memverifikasi seluruh 5 wilayah/stasiun SPKU DKI Jakarta (2021+) berjalan tanpa error."""
+    assert len(JAKARTA_REGION_DATASETS) == 6
+    for region in JAKARTA_REGION_DATASETS:
+        path = PROJECT_ROOT / "data" / region["filename"]
+        assert path.exists(), f"Berkas wilayah hilang: {path}"
+        df_r, rep_r = load_and_clean_data(path)
+        assert rep_r["years_available"][0] == 2021
+        assert rep_r["years_available"][-1] == 2025
+        df_sub = filter_by_year_range(df_r, 2021, 2024)
+        agg_r, _, _ = aggregate_time_series(df_sub, target_col="pm25", freq="Bulanan")
+        decomp_r = decompose_multiplicative(agg_r, season_length=12, target_col="pm25")
+        assert decomp_r["seasonal_table"]["SI"].sum() == pytest.approx(12.0, abs=1e-6)
+        assert np.isfinite(decomp_r["metrics"]["MAPE"])
+        fc_r = forecast_decomposition(decomp_r, horizon=12, cyclic_mode="C = 1", freq="Bulanan")
+        assert len(fc_r) == 12
+        assert np.all(np.isfinite(fc_r["Ramalan"]))
+        xl_r = export_results_to_excel(
+            decomp_r, fc_r, freq="Bulanan", cyclic_mode="C = 1", region_label=region["label"]
+        )
+        wb_r = openpyxl.load_workbook(io.BytesIO(xl_r), data_only=False)
+        assert "Ringkasan" in wb_r.sheetnames
 
 
 def test_irregular_inspection_and_custom_csv_target_adaptation(default_jakarta_2021_2024):

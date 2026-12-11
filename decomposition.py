@@ -79,6 +79,57 @@ DEFAULT_HOLDOUT_PERIODS: int = 12
 DEFAULT_FILTER_START_YEAR: int = 2021
 DEFAULT_FILTER_END_YEAR: int = 2024
 
+JAKARTA_REGION_DATASETS: tuple[dict[str, str], ...] = (
+    {
+        "label": "Semua Wilayah DKI Jakarta (Gabungan 5 SPKU)",
+        "kode": "ALL",
+        "wilayah": "Seluruh DKI Jakarta (5 Wilayah)",
+        "stasiun": "Gabungan 5 SPKU (Nilai Tertinggi Harian)",
+        "filename": "ispu_dki_all.csv",
+        "slug": "dki_jakarta_semua",
+    },
+    {
+        "label": "Jakarta Pusat — DKI1 (Bundaran HI)",
+        "kode": "DKI1",
+        "wilayah": "Jakarta Pusat",
+        "stasiun": "DKI1 (Bundaran HI)",
+        "filename": "ispu_dki1.csv",
+        "slug": "dki1_jakarta_pusat",
+    },
+    {
+        "label": "Jakarta Utara — DKI2 (Kelapa Gading)",
+        "kode": "DKI2",
+        "wilayah": "Jakarta Utara",
+        "stasiun": "DKI2 (Kelapa Gading)",
+        "filename": "ispu_dki2.csv",
+        "slug": "dki2_jakarta_utara",
+    },
+    {
+        "label": "Jakarta Selatan — DKI3 (Jagakarsa)",
+        "kode": "DKI3",
+        "wilayah": "Jakarta Selatan",
+        "stasiun": "DKI3 (Jagakarsa)",
+        "filename": "ispu_dki3.csv",
+        "slug": "dki3_jakarta_selatan",
+    },
+    {
+        "label": "Jakarta Timur — DKI4 (Lubang Buaya)",
+        "kode": "DKI4",
+        "wilayah": "Jakarta Timur",
+        "stasiun": "DKI4 (Lubang Buaya)",
+        "filename": "ispu_dki4.csv",
+        "slug": "dki4_jakarta_timur",
+    },
+    {
+        "label": "Jakarta Barat — DKI5 (Kebon Jeruk)",
+        "kode": "DKI5",
+        "wilayah": "Jakarta Barat",
+        "stasiun": "DKI5 (Kebon Jeruk)",
+        "filename": "ispu_dki5.csv",
+        "slug": "dki5_jakarta_barat",
+    },
+)
+
 NAMA_BULAN_ID: dict[int, str] = {
     1: "Jan",
     2: "Feb",
@@ -1377,6 +1428,7 @@ def export_results_to_excel(
     cleaning_report: dict[str, Any] | None = None,
     freq: str = "Bulanan",
     cyclic_mode: str = "C = 1",
+    region_label: str | None = None,
 ) -> bytes:
     """Mengekspor seluruh tabel langkah dekomposisi, evaluasi, holdout, dan peramalan
     ke berkas Excel (.xlsx) lengkap dengan rumus Excel aktif.
@@ -1455,6 +1507,9 @@ def export_results_to_excel(
                 ("Holdout - MAPE (%)", f"='Uji Holdout'!G{r_h_sum}", "0.00"),
             ]
         )
+
+    if region_label:
+        ringkasan_entries.append(("Wilayah / Sumber Data", region_label, "@"))
 
     for idx_r, (label, val, num_fmt) in enumerate(ringkasan_entries, start=2):
         ws_ring.append([label, val])
